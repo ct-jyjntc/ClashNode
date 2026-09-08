@@ -60,8 +60,8 @@ if (Test-Path -LiteralPath '${outFile.replace(/'/g, "''")}') {
       "-NonInteractive",
       "-ExecutionPolicy",
       "Bypass",
-      "-Command",
-      ps,
+      "-EncodedCommand",
+      Buffer.from(ps, "utf16le").toString("base64"),
     ]);
     return r.code === 0 && fs.existsSync(outFile);
   }
@@ -94,8 +94,8 @@ try {
       "-NonInteractive",
       "-ExecutionPolicy",
       "Bypass",
-      "-Command",
-      ps,
+      "-EncodedCommand",
+      Buffer.from(ps, "utf16le").toString("base64"),
     ]);
     return r.code === 0;
   }

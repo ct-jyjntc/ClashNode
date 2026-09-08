@@ -15,15 +15,19 @@ const SCHEMES = ["clash", "clashnode"] as const;
 export function registerDefaultProtocols() {
   for (const scheme of SCHEMES) {
     try {
-      if (process.defaultApp) {
-        app.setAsDefaultProtocolClient(scheme, process.execPath, [
-          path.resolve(process.argv[1] || "."),
-        ]);
-      } else {
-        app.setAsDefaultProtocolClient(scheme);
+      const ok = process.defaultApp
+        ? app.setAsDefaultProtocolClient(scheme, process.execPath, [
+            path.resolve(process.argv[1] || "."),
+          ])
+        : app.setAsDefaultProtocolClient(scheme);
+      if (!ok) {
+        console.warn(`[protocol] setAsDefaultProtocolClient("${scheme}") failed`);
       }
-    } catch {
-      /* ignore */
+    } catch (e) {
+      console.warn(
+        `[protocol] register ${scheme}:// failed:`,
+        e instanceof Error ? e.message : String(e),
+      );
     }
   }
 
@@ -54,8 +58,8 @@ Set-ItemProperty -Path $cmd -Name '(Default)' -Value '"${exe}" "%1"'
           "-NonInteractive",
           "-ExecutionPolicy",
           "Bypass",
-          "-Command",
-          ps,
+          "-EncodedCommand",
+          Buffer.from(ps, "utf16le").toString("base64"),
         ],
         { windowsHide: true, timeout: 10_000 },
       );

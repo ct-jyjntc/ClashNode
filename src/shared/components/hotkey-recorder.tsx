@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/shared/lib/utils";
@@ -48,6 +48,16 @@ export function HotkeyRecorder({
   className?: string;
 }) {
   const [recording, setRecording] = useState(false);
+  const blurTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current != null) {
+        window.clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!recording) return;
@@ -81,7 +91,13 @@ export function HotkeyRecorder({
         onClick={() => setRecording(true)}
         onBlur={() => {
           // slight delay so click-clear still works
-          window.setTimeout(() => setRecording(false), 120);
+          if (blurTimerRef.current != null) {
+            window.clearTimeout(blurTimerRef.current);
+          }
+          blurTimerRef.current = window.setTimeout(() => {
+            blurTimerRef.current = null;
+            setRecording(false);
+          }, 120);
         }}
       />
       <Button

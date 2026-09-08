@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import {
   GEO_DOWNLOAD_MIRRORS,
   GEO_DOWNLOADS,
@@ -58,10 +60,23 @@ async function fetchToFile(
       signal: ctrl.signal,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const buf = Buffer.from(await res.arrayBuffer());
+    if (!res.body) throw new Error("Empty response body");
+    // Stream to disk — GeoSite.dat is tens of MB, avoid buffering in memory
     const tmp = `${dest}.download`;
-    fs.writeFileSync(tmp, buf);
-    fs.renameSync(tmp, dest);
+    try {
+      await pipeline(
+        Readable.fromWeb(res.body as import("node:stream/web").ReadableStream),
+        fs.createWriteStream(tmp),
+      );
+      fs.renameSync(tmp, dest);
+    } catch (e) {
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {
+        /* ignore */
+      }
+      throw e;
+    }
   } finally {
     clearTimeout(timer);
   }

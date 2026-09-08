@@ -40,12 +40,11 @@ export function ScriptsPage() {
   const load = useCallback(async () => {
     const list = await getApi().listScripts();
     setItems(list);
-    if (activeId && !list.some((s) => s.id === activeId)) {
-      setActiveId(list[0]?.id ?? null);
-    } else if (!activeId && list[0]) {
-      setActiveId(list[0].id);
-    }
-  }, [activeId]);
+    setActiveId((cur) => {
+      if (cur && list.some((s) => s.id === cur)) return cur;
+      return list[0]?.id ?? null;
+    });
+  }, []);
 
   useEffect(() => {
     void load().catch((e) =>

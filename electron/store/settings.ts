@@ -29,6 +29,9 @@ import {
 import { settingsFileSchema } from "../shared/schemas";
 import { getSettingsPath, readJsonFileSafe, writeJsonFile } from "./paths";
 
+/** In-memory cache of normalized settings (populated lazily on first read). */
+let settingsCache: AppSettings | null = null;
+
 function normalizeDns(raw: Partial<DnsSettings> | undefined): DnsSettings {
   const d = { ...DEFAULT_DNS, ...(raw ?? {}) };
   return {
@@ -194,7 +197,7 @@ export function migrateSettingsRaw(
   return data;
 }
 
-export function loadSettings(): AppSettings {
+function loadSettingsFromDisk(): AppSettings {
   const rawUnchecked = readJsonFileSafe<Record<string, unknown>>(
     getSettingsPath(),
     {},
@@ -267,15 +270,39 @@ export function loadSettings(): AppSettings {
   return merged;
 }
 
+/** Load settings (cached after first read; cache refreshed on writes). */
+export function loadSettings(): AppSettings {
+  if (!settingsCache) {
+    settingsCache = loadSettingsFromDisk();
+  }
+  return settingsCache;
+}
+
+/**
+ * High-frequency path accessor — identical to loadSettings() now that it is
+ * cached, kept explicit for hot callers (tray traffic, getState, ...).
+ */
+export function getCachedSettings(): AppSettings {
+  return loadSettings();
+}
+
+/** Test hook: drop the in-memory cache. */
+export function invalidateSettingsCache() {
+  settingsCache = null;
+}
+
 export function saveSettings(settings: AppSettings) {
   writeJsonFile(getSettingsPath(), {
     ...settings,
     settingsVersion: SETTINGS_VERSION,
   });
+  settingsCache = { ...settings, settingsVersion: SETTINGS_VERSION };
 }
 
+// NOTE: updateSettings is intentionally synchronous — readFileSync→writeFileSync
+// cannot interleave on Node's single thread, so no lock is needed here.
 export function updateSettings(patch: Partial<AppSettings>): AppSettings {
-  const prev = loadSettings();
+  const prev = loadSettingsFromDisk();
   const next: AppSettings = {
     ...prev,
     ...patch,

@@ -7,7 +7,7 @@
  *
  * Local API: http://127.0.0.1:47891  { /ping, /start, /stop, /logs }
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -24,6 +24,38 @@ export const HELPER_PORT = 47891;
 export const HELPER_BASE = `http://127.0.0.1:${HELPER_PORT}`;
 
 export type HelperServiceStatus = "none" | "presence" | "running";
+
+/**
+ * Runtime-distributed auth secret shared with the privileged helper.
+ * Written to userData/helper-auth with 0600 perms; helper (root/SYSTEM) reads
+ * the same file and requires `x-helper-auth` on /start /stop /logs.
+ */
+let cachedHelperSecret: string | null = null;
+export function getHelperAuthSecret(): string {
+  if (cachedHelperSecret) return cachedHelperSecret;
+  const file = path.join(getHomeDir(), "helper-auth");
+  try {
+    const existing = fs.readFileSync(file, "utf8").trim();
+    if (existing) {
+      cachedHelperSecret = existing;
+      return existing;
+    }
+  } catch {
+    // first run — generate below
+  }
+  const secret = randomBytes(32).toString("hex");
+  try {
+    fs.writeFileSync(file, secret, { mode: 0o600 });
+  } catch {
+    // best effort; helper will skip auth while file missing
+  }
+  cachedHelperSecret = secret;
+  return secret;
+}
+
+function helperAuthHeaders(): Record<string, string> {
+  return { "x-helper-auth": getHelperAuthSecret() };
+}
 
 function resourceBinCandidates(): string[] {
   if (app.isPackaged) {
@@ -97,18 +129,13 @@ export function getCoreToken(mihomoPath: string): string {
   return sha256File(mihomoPath) || "";
 }
 
-export async function pingHelper(expectedToken?: string): Promise<boolean> {
+export async function pingHelper(_expectedToken?: string): Promise<boolean> {
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 2000);
     const res = await fetch(`${HELPER_BASE}/ping`, { signal: ctrl.signal });
     clearTimeout(t);
-    if (!res.ok) return false;
-    const body = (await res.text()).trim();
-    // Empty TOKEN in debug helper → any response is OK
-    if (!expectedToken) return true;
-    if (!body) return true;
-    return body === expectedToken;
+    return res.ok;
   } catch {
     return false;
   }
@@ -216,7 +243,7 @@ export async function startCoreByHelper(opts: {
     const t = setTimeout(() => ctrl.abort(), 5000);
     const res = await fetch(`${HELPER_BASE}/start`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...helperAuthHeaders() },
       body: JSON.stringify({
         path: opts.path,
         args: opts.args,
@@ -249,6 +276,7 @@ export async function stopCoreByHelper(): Promise<boolean> {
     const t = setTimeout(() => ctrl.abort(), 1500);
     const res = await fetch(`${HELPER_BASE}/stop`, {
       method: "POST",
+      headers: helperAuthHeaders(),
       signal: ctrl.signal,
     });
     clearTimeout(t);
@@ -261,7 +289,9 @@ export async function stopCoreByHelper(): Promise<boolean> {
 
 export async function helperLogs(): Promise<string> {
   try {
-    const res = await fetch(`${HELPER_BASE}/logs`);
+    const res = await fetch(`${HELPER_BASE}/logs`, {
+      headers: helperAuthHeaders(),
+    });
     return await res.text();
   } catch {
     return "";

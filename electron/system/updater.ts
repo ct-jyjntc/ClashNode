@@ -5,6 +5,12 @@ import pkg from "electron-updater";
 const { autoUpdater } = pkg;
 
 let initialized = false;
+/**
+ * Count of electron-updater operations that timed out (Promise.race lost) but
+ * are still running in the background. Events arriving while >0 are dropped
+ * so the renderer doesn't get a stale update-available after an error.
+ */
+let staleOps = 0;
 
 const GH_OWNER = "ct-jyjntc";
 const GH_REPO = "ClashNode";
@@ -90,6 +96,7 @@ export function setupAutoUpdater(getMainWindow: () => BrowserWindow | null) {
   autoUpdater.on(
     "update-available",
     (info: { version: string; releaseNotes?: unknown }) => {
+      if (staleOps > 0) return; // late result of a timed-out check
       getMainWindow()?.webContents.send("updater:available", {
         version: info.version,
         releaseNotes: info.releaseNotes ?? null,
@@ -120,6 +127,33 @@ export function setupAutoUpdater(getMainWindow: () => BrowserWindow | null) {
 }
 
 /**
+ * Race an electron-updater promise against a timeout. On timeout the
+ * underlying operation keeps running in the background; mark it stale so its
+ * eventual events are dropped, and unmark when it finally settles.
+ */
+function raceUpdater<T>(op: Promise<T>, ms: number, timeoutMessage: string): Promise<T> {
+  let timedOut = false;
+  op.then(
+    () => {
+      if (timedOut) staleOps = Math.max(0, staleOps - 1);
+    },
+    () => {
+      if (timedOut) staleOps = Math.max(0, staleOps - 1);
+    },
+  );
+  return Promise.race([
+    op,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => {
+        timedOut = true;
+        staleOps += 1;
+        reject(new Error(timeoutMessage));
+      }, ms),
+    ),
+  ]);
+}
+
+/**
  * Check for app updates via GitHub Releases API (same path as core update).
  * Avoid electron-updater's first-hop CDN fetch which often times out in CN.
  */
@@ -144,15 +178,11 @@ export async function checkForAppUpdates() {
     // Last resort: try electron-updater (may still timeout on CDN)
     try {
       ensureFeed();
-      const result = await Promise.race([
+      const result = await raceUpdater(
         autoUpdater.checkForUpdates(),
-        new Promise<never>((_, reject) =>
-          setTimeout(
-            () => reject(new Error("electron-updater check timed out")),
-            CHECK_TIMEOUT_MS,
-          ),
-        ),
-      ]);
+        CHECK_TIMEOUT_MS,
+        "electron-updater check timed out",
+      );
       const latest = normalizeVersion(result?.updateInfo?.version);
       return {
         ok: true as const,
@@ -178,20 +208,11 @@ export async function downloadAppUpdate() {
   try {
     ensureFeed();
     // electron-updater download hits release CDN — wrap with timeout message
-    await Promise.race([
+    await raceUpdater(
       autoUpdater.downloadUpdate(),
-      new Promise<never>((_, reject) =>
-        setTimeout(
-          () =>
-            reject(
-              new Error(
-                "下载超时。请从 GitHub Release 手动下载安装包。",
-              ),
-            ),
-          120_000,
-        ),
-      ),
-    ]);
+      120_000,
+      "下载超时。请从 GitHub Release 手动下载安装包。",
+    );
     return { ok: true as const };
   } catch (e) {
     // Fallback: open releases page so user can download dmg manually

@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CoreSupervisor } from "../core/supervisor";
-import { loadSettings, updateSettings } from "../store/settings";
+import { getCachedSettings, loadSettings, updateSettings } from "../store/settings";
 import { disableSystemProxy, enableSystemProxy } from "./proxy";
 
 /**
@@ -453,7 +453,7 @@ export function setTrayTraffic(up: number, down: number) {
   lastUp = up;
   lastDown = down;
   if (!tray || process.platform !== "darwin") return;
-  const settings = loadSettings();
+  const settings = getCachedSettings();
   if (!settings.showTrayTitle) return;
   // Coalesce high-frequency WS ticks
   if (paintTimer) return;
@@ -465,14 +465,18 @@ export function setTrayTraffic(up: number, down: number) {
   }, 200);
 }
 
-/** Rebuild menu soon (coalesce bursts from traffic/state). */
+/** Rebuild menu soon (coalesce bursts from traffic/state; min 1s interval). */
+let lastRebuildAt = 0;
 export function scheduleTrayRebuild() {
   if (!rebuildFn) return;
   if (rebuildTimer) clearTimeout(rebuildTimer);
+  const elapsed = Date.now() - lastRebuildAt;
+  const delay = Math.max(80, 1000 - elapsed);
   rebuildTimer = setTimeout(() => {
     rebuildTimer = null;
+    lastRebuildAt = Date.now();
     void rebuildFn?.();
-  }, 80);
+  }, delay);
 }
 
 function copyEnvVar(port: number) {

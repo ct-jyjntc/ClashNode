@@ -79,7 +79,7 @@ export async function enableSystemProxy(
   }
 
   const services = await listServices();
-  await Promise.all(
+  const results = await Promise.all(
     services.map((service) =>
       runNetworksetupScript([
         ns("-setwebproxy", service, host, portStr),
@@ -89,9 +89,30 @@ export async function enableSystemProxy(
         ns("-setwebproxystate", service, "on"),
         ns("-setsecurewebproxystate", service, "on"),
         ns("-setsocksfirewallproxystate", service, "on"),
-      ]).catch(() => undefined),
+      ]).then(
+        () => true,
+        (err) => {
+          console.warn(
+            `[proxy-mac] enable failed for "${service}":`,
+            err instanceof Error ? err.message : String(err),
+          );
+          return false;
+        },
+      ),
     ),
   );
+  const succeeded = results.filter(Boolean).length;
+  if (services.length > 0 && succeeded === 0) {
+    // Don't record lastApplied — next call must retry
+    throw new Error(
+      `Failed to enable system proxy on all ${services.length} network services`,
+    );
+  }
+  if (succeeded < services.length) {
+    console.warn(
+      `[proxy-mac] partial success: ${succeeded}/${services.length} services configured`,
+    );
+  }
 
   lastApplied = { enabled: true, port, bypassKey };
 }
@@ -152,14 +173,15 @@ async function getDnsServers(service: string): Promise<string[]> {
       "-getdnsservers",
       service,
     ]);
-    const lines = stdout
+    // Locale-safe parsing: keep only lines that look like DNS server values
+    // (IPv4/IPv6). "There aren't any DNS Servers set" (and its localized
+    // variants) never match this pattern.
+    const ipLike =
+      /^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-fA-F:]{2,}$/;
+    return stdout
       .split("\n")
       .map((s) => s.trim())
-      .filter(Boolean);
-    if (lines.some((l) => /aren't any DNS/i.test(l) || /There aren/i.test(l))) {
-      return [];
-    }
-    return lines.filter((l) => !/DNS Servers/i.test(l));
+      .filter((l) => ipLike.test(l));
   } catch {
     return [];
   }

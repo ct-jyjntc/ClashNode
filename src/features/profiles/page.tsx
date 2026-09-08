@@ -182,6 +182,13 @@ export function ProfilesPage() {
     if (videoRef.current) videoRef.current.srcObject = null;
   }
 
+  // Latest toast labels / refresh fn for the camera scan loop, which is
+  // intentionally only re-created when cameraOpen flips.
+  const latestRef = useRef({ t, refreshProfiles });
+  useEffect(() => {
+    latestRef.current = { t, refreshProfiles };
+  }, [t, refreshProfiles]);
+
   async function startCamera() {
     setCameraBusy(true);
     try {
@@ -206,8 +213,8 @@ export function ProfilesPage() {
           setCameraOpen(false);
           try {
             await getApi().addProfileUrl(url);
-            await refreshProfiles();
-            toast.success(t.profiles.qrImported);
+            await latestRef.current.refreshProfiles();
+            toast.success(latestRef.current.t.profiles.qrImported);
           } catch (e) {
             toast.error(e instanceof Error ? e.message : String(e));
           }
@@ -215,7 +222,7 @@ export function ProfilesPage() {
       }, 450);
     } catch (e) {
       toast.error(
-        e instanceof Error ? e.message : t.profiles.cameraDenied,
+        e instanceof Error ? e.message : latestRef.current.t.profiles.cameraDenied,
       );
       setCameraOpen(false);
     } finally {
@@ -230,7 +237,6 @@ export function ProfilesPage() {
     }
     void startCamera();
     return () => stopCamera();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cameraOpen]);
 
   async function openPreview(p: Profile) {

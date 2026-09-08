@@ -13,10 +13,18 @@ function remoteBase(settings: WebDavSettings) {
 }
 
 function curlAuth(settings: WebDavSettings) {
-  return ["-u", `${settings.username}:${settings.password}`];
+  // Credentials go through stdin as a curl config file so the password never
+  // appears in the process argument list (ps output).
+  return ["-K", "-"];
 }
 
-function run(cmd: string, args: string[], cwd?: string) {
+function curlAuthInput(settings: WebDavSettings) {
+  // curl -K format; escape quotes/backslashes in credentials
+  const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return `user = "${esc(settings.username)}:${esc(settings.password)}"\n`;
+}
+
+function run(cmd: string, args: string[], cwd?: string, stdinData?: string) {
   return new Promise<{ code: number; stdout: string; stderr: string }>(
     (resolve) => {
       const child = spawn(cmd, args, {
@@ -37,6 +45,10 @@ function run(cmd: string, args: string[], cwd?: string) {
       child.on("close", (code) => {
         resolve({ code: code ?? 1, stdout, stderr });
       });
+      if (stdinData != null && child.stdin) {
+        child.stdin.write(stdinData);
+        child.stdin.end();
+      }
     },
   );
 }
@@ -49,7 +61,8 @@ export async function webdavUploadBackup(settings: WebDavSettings) {
 
   const remoteDir = remoteBase(settings);
   const remote = `${remoteDir}/clashnode-backup.zip`;
-  await run("curl", ["-sS", "-X", "MKCOL", ...curlAuth(settings), remoteDir]);
+  const auth = curlAuthInput(settings);
+  await run("curl", ["-sS", "-X", "MKCOL", ...curlAuth(settings), remoteDir], undefined, auth);
   const up = await run("curl", [
     "-sS",
     "-f",
@@ -57,7 +70,7 @@ export async function webdavUploadBackup(settings: WebDavSettings) {
     tmp,
     ...curlAuth(settings),
     remote,
-  ]);
+  ], undefined, auth);
   try {
     fs.unlinkSync(tmp);
   } catch {
@@ -83,7 +96,7 @@ export async function webdavDownloadBackup(settings: WebDavSettings) {
     tmp,
     ...curlAuth(settings),
     remote,
-  ]);
+  ], undefined, curlAuthInput(settings));
   if (dl.code !== 0) {
     throw new Error(dl.stderr || "WebDAV download failed");
   }
@@ -112,7 +125,7 @@ export async function webdavTest(settings: WebDavSettings) {
     "Depth: 0",
     ...curlAuth(settings),
     target,
-  ]);
+  ], undefined, curlAuthInput(settings));
   const code = res.stdout.trim();
   if (res.code !== 0 && !code) throw new Error(res.stderr || "curl failed");
   if (code === "401" || code === "403") {

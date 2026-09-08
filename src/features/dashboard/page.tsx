@@ -51,9 +51,7 @@ export function DashboardPage() {
   const setCore = useAppStore((s) => s.setCore);
   const setSettings = useAppStore((s) => s.setSettings);
   const [busy, setBusy] = useState(false);
-  const [history, setHistory] = useState<
-    { t: number; up: number; down: number }[]
-  >([]);
+  const history = useAppStore((s) => s.trafficHistory);
   const [memory, setMemory] = useState<number | null>(null);
   const [publicIp, setPublicIp] = useState<string>("—");
   const [netCheck, setNetCheck] = useState<{
@@ -72,16 +70,6 @@ export function DashboardPage() {
     ? settings.dashboard.widgets
     : DEFAULT_WIDGETS;
   const show = (id: DashboardWidgetId) => widgets.includes(id);
-
-  useEffect(() => {
-    setHistory((h) => {
-      const next = [
-        ...h,
-        { t: Date.now(), up: traffic.up, down: traffic.down },
-      ];
-      return next.slice(-60);
-    });
-  }, [traffic.up, traffic.down]);
 
   useEffect(() => {
     if (!running) {

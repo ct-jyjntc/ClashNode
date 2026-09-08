@@ -14,7 +14,10 @@ pub fn main() -> windows_service::Result<()> {
 fn main() {
     if let Ok(rt) = Runtime::new() {
         rt.block_on(async {
-            let _ = run_service().await;
+            if let Err(e) = run_service().await {
+                eprintln!("helper service error: {:#}", e);
+                std::process::exit(1);
+            }
         });
     }
 }

@@ -107,6 +107,23 @@ let connectionsWs: WebSocket | null = null;
 const requestRing: RequestItem[] = [];
 const MAX_REQUESTS = 500;
 
+/**
+ * Guard against IPC invoked from non-app frames (e.g. a navigated window,
+ * devtools of an external page, or a compromised renderer). Only our own
+ * window (file:// in prod, vite dev server in dev) may call privileged IPC.
+ */
+function assertTrustedSender(event: Electron.IpcMainInvokeEvent): void {
+  const url = event.senderFrame?.url ?? "";
+  const trusted =
+    url.startsWith("file://") ||
+    url.startsWith("http://localhost:5173") ||
+    (!!process.env.VITE_DEV_SERVER_URL &&
+      url.startsWith(process.env.VITE_DEV_SERVER_URL));
+  if (!trusted) {
+    throw new Error(`Untrusted IPC sender: ${url || "(unknown)"}`);
+  }
+}
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -371,8 +388,14 @@ function startTrafficPoll() {
           if (requestRing.length > MAX_REQUESTS) requestRing.pop();
           mainWindow?.webContents.send("requests:item", item);
         }
-        // prevent unbounded seen set
-        if (seen.size > 5000) seen.clear();
+        // prevent unbounded seen set: evict oldest half (Set iterates in insertion order)
+        if (seen.size > 5000) {
+          let n = Math.floor(seen.size / 2);
+          for (const id of seen) {
+            if (n-- <= 0) break;
+            seen.delete(id);
+          }
+        }
       } catch {
         /* ignore */
       }
@@ -497,7 +520,8 @@ function scheduleProfileUpdates() {
 
 function registerIpc() {
   ipcMain.handle("core:state", () => supervisor.getState());
-  ipcMain.handle("core:start", async () => {
+  ipcMain.handle("core:start", async (e) => {
+    assertTrustedSender(e);
     // Emit starting early so UI flips without waiting for mihomo ready
     broadcastState();
     const state = await supervisor.start();
@@ -508,7 +532,8 @@ function registerIpc() {
     broadcastState();
     return state;
   });
-  ipcMain.handle("core:stop", async () => {
+  ipcMain.handle("core:stop", async (e) => {
+    assertTrustedSender(e);
     broadcastState();
     const state = await supervisor.stop();
     // Disable proxy in background; UI already sees stopped via state event
@@ -517,7 +542,8 @@ function registerIpc() {
     broadcastState();
     return state;
   });
-  ipcMain.handle("core:restart", async () => {
+  ipcMain.handle("core:restart", async (e) => {
+    assertTrustedSender(e);
     broadcastState();
     const state = await supervisor.restart();
     const settings = loadSettings();
@@ -529,7 +555,8 @@ function registerIpc() {
   ipcMain.handle("core:reload", async () => supervisor.reloadConfig());
 
   ipcMain.handle("settings:get", () => loadSettings());
-  ipcMain.handle("settings:update", async (_e, patch: Partial<AppSettings>) => {
+  ipcMain.handle("settings:update", async (e, patch: Partial<AppSettings>) => {
+    assertTrustedSender(e);
     const prev = loadSettings();
     const next = updateSettings(patch);
     const running = supervisor.getState().status === "running";
@@ -700,12 +727,14 @@ function registerIpc() {
   ipcMain.handle("profiles:list", () => loadProfilesState());
   ipcMain.handle(
     "profiles:add-url",
-    async (_e, { url, name }: { url: string; name?: string }) => {
+    async (e, { url, name }: { url: string; name?: string }) => {
+      assertTrustedSender(e);
       const profile = await addProfileFromUrl(url, name);
       return profile;
     },
   );
-  ipcMain.handle("profiles:add-file", async () => {
+  ipcMain.handle("profiles:add-file", async (e) => {
+    assertTrustedSender(e);
     const res = await dialog.showOpenDialog({
       properties: ["openFile"],
       filters: [{ name: "YAML", extensions: ["yaml", "yml"] }],
@@ -713,13 +742,18 @@ function registerIpc() {
     if (res.canceled || !res.filePaths[0]) return null;
     return addProfileFromFile(res.filePaths[0]);
   });
-  ipcMain.handle("profiles:update", async (_e, id: string) => updateProfile(id));
-  ipcMain.handle("profiles:delete", async (_e, id: string) => {
+  ipcMain.handle("profiles:update", async (e, id: string) => {
+    assertTrustedSender(e);
+    return updateProfile(id);
+  });
+  ipcMain.handle("profiles:delete", async (e, id: string) => {
+    assertTrustedSender(e);
     const state = deleteProfile(id);
     await supervisor.reloadConfig();
     return state;
   });
-  ipcMain.handle("profiles:set-current", async (_e, id: string | null) => {
+  ipcMain.handle("profiles:set-current", async (e, id: string | null) => {
+    assertTrustedSender(e);
     const state = setCurrentProfile(id);
     if (supervisor.getState().status === "running") {
       await supervisor.reloadConfig();
@@ -730,17 +764,23 @@ function registerIpc() {
   });
   ipcMain.handle(
     "profiles:rename",
-    (_e, { id, name }: { id: string; name: string }) => renameProfile(id, name),
+    (e, { id, name }: { id: string; name: string }) => {
+      assertTrustedSender(e);
+      return renameProfile(id, name);
+    },
   );
   ipcMain.handle(
     "profiles:edit",
-    (_e, { id, patch }: { id: string; patch: ProfileEditPatch }) =>
-      editProfile(id, patch),
+    (e, { id, patch }: { id: string; patch: ProfileEditPatch }) => {
+      assertTrustedSender(e);
+      return editProfile(id, patch);
+    },
   );
   ipcMain.handle("profiles:content", (_e, id: string) => readProfileYaml(id));
   ipcMain.handle(
     "profiles:save-content",
-    async (_e, { id, content }: { id: string; content: string }) => {
+    async (e, { id, content }: { id: string; content: string }) => {
+      assertTrustedSender(e);
       const profile = saveProfileContent(id, content);
       const state = loadProfilesState();
       if (state.currentId === id && supervisor.getState().status === "running") {
@@ -756,8 +796,22 @@ function registerIpc() {
     if (!fs.existsSync(p)) return "";
     return fs.readFileSync(p, "utf8");
   });
-  ipcMain.handle("config:save-runtime", async (_e, content: string) => {
-    fs.writeFileSync(getConfigPath(), content, "utf8");
+  ipcMain.handle("config:save-runtime", async (e, content: string) => {
+    assertTrustedSender(e);
+    // Atomic write: temp file in same dir, then rename (crash-safe)
+    const target = getConfigPath();
+    const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      fs.writeFileSync(tmp, content, "utf8");
+      fs.renameSync(tmp, target);
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {
+        /* ignore */
+      }
+      throw err;
+    }
     if (supervisor.getState().status === "running") {
       await supervisor.reloadConfig();
     }
@@ -770,7 +824,8 @@ function registerIpc() {
   ipcMain.handle("api:proxies", () => withApi((api) => api.proxies()));
   ipcMain.handle(
     "api:select-proxy",
-    async (_e, { group, name }: { group: string; name: string }) => {
+    async (e, { group, name }: { group: string; name: string }) => {
+      assertTrustedSender(e);
       await withApi((api) => api.selectProxy(group, name));
       const st = loadProfilesState();
       if (st.currentId) {
@@ -806,26 +861,29 @@ function registerIpc() {
   ipcMain.handle("api:flush-fakeip", () => withApi((api) => api.flushFakeIp()));
   ipcMain.handle("api:flush-dns", () => withApi((api) => api.flushDns()));
   ipcMain.handle("api:upgrade-geo", () => withApi((api) => api.upgradeGeo()));
-  ipcMain.handle("api:set-mode", async (_e, mode: ProxyMode) => {
+  ipcMain.handle("api:set-mode", async (e, mode: ProxyMode) => {
+    assertTrustedSender(e);
     updateSettings({ mode });
     await withApi((api) => api.setMode(mode));
     mainWindow?.webContents.send("settings:changed", loadSettings());
   });
-  ipcMain.handle("api:patch-configs", (_e, body: Record<string, unknown>) =>
-    withApi((api) => api.patchConfigs(body)),
-  );
+  ipcMain.handle("api:patch-configs", (e, body: Record<string, unknown>) => {
+    assertTrustedSender(e);
+    return withApi((api) => api.patchConfigs(body));
+  });
   ipcMain.handle("api:credentials", () => {
     const s = supervisor.getState();
     return { controller: s.controller, secret: s.secret };
   });
 
-  ipcMain.handle("requests:list", () => requestRing.slice(0, MAX_REQUESTS));
+  ipcMain.handle("requests:list", () => requestRing);
   ipcMain.handle("requests:clear", () => {
     requestRing.length = 0;
     return true;
   });
 
-  ipcMain.handle("profiles:set-prepend-rules", async (_e, { id, rules }: { id: string; rules: string[] }) => {
+  ipcMain.handle("profiles:set-prepend-rules", async (e, { id, rules }: { id: string; rules: string[] }) => {
+    assertTrustedSender(e);
     const p = setPrependRules(id, rules);
     const st = loadProfilesState();
     if (st.currentId === id) {
@@ -839,7 +897,10 @@ function registerIpc() {
     }
     return p;
   });
-  ipcMain.handle("profiles:reorder", (_e, ids: string[]) => reorderProfiles(ids));
+  ipcMain.handle("profiles:reorder", (e, ids: string[]) => {
+    assertTrustedSender(e);
+    return reorderProfiles(ids);
+  });
   ipcMain.handle("profiles:merged-preview", async (_e, id?: string) => {
     const st = loadProfilesState();
     const pid = id || st.currentId;
@@ -868,7 +929,8 @@ function registerIpc() {
   });
   ipcMain.handle(
     "profiles:set-script",
-    async (_e, { id, scriptId }: { id: string; scriptId: string | null }) => {
+    async (e, { id, scriptId }: { id: string; scriptId: string | null }) => {
+      assertTrustedSender(e);
       const next = setProfileScript(id, scriptId);
       const st = loadProfilesState();
       if (st.currentId === id) {
@@ -884,9 +946,10 @@ function registerIpc() {
   ipcMain.handle(
     "profiles:set-custom-groups",
     async (
-      _e,
+      e,
       { id, groups }: { id: string; groups: CustomProxyGroup[] },
     ) => {
+      assertTrustedSender(e);
       const next = setCustomProxyGroups(id, groups);
       const st = loadProfilesState();
       if (st.currentId === id) {
@@ -902,7 +965,8 @@ function registerIpc() {
   );
   ipcMain.handle(
     "profiles:set-custom-rules",
-    async (_e, { id, rules }: { id: string; rules: string[] }) => {
+    async (e, { id, rules }: { id: string; rules: string[] }) => {
+      assertTrustedSender(e);
       const next = setCustomRules(id, rules);
       const st = loadProfilesState();
       if (st.currentId === id) {
@@ -918,7 +982,8 @@ function registerIpc() {
   );
   ipcMain.handle(
     "profiles:set-append-rules",
-    async (_e, { id, rules }: { id: string; rules: string[] }) => {
+    async (e, { id, rules }: { id: string; rules: string[] }) => {
+      assertTrustedSender(e);
       const next = setAppendRules(id, rules);
       const st = loadProfilesState();
       if (st.currentId === id) {
@@ -935,9 +1000,10 @@ function registerIpc() {
   ipcMain.handle(
     "profiles:set-custom-proxies",
     async (
-      _e,
+      e,
       { id, proxies }: { id: string; proxies: Array<Record<string, unknown>> },
     ) => {
+      assertTrustedSender(e);
       const next = setCustomProxies(id, proxies);
       const st = loadProfilesState();
       if (st.currentId === id) {
@@ -954,12 +1020,13 @@ function registerIpc() {
   ipcMain.handle(
     "profiles:set-custom-proxy-providers",
     async (
-      _e,
+      e,
       {
         id,
         providers,
       }: { id: string; providers: Record<string, Record<string, unknown>> },
     ) => {
+      assertTrustedSender(e);
       const next = setCustomProxyProviders(id, providers);
       const st = loadProfilesState();
       if (st.currentId === id) {
@@ -975,18 +1042,27 @@ function registerIpc() {
   );
 
   ipcMain.handle("scripts:list", () => listScripts());
-  ipcMain.handle("scripts:create", (_e, name?: string) => createScript(name));
+  ipcMain.handle("scripts:create", (e, name?: string) => {
+    assertTrustedSender(e);
+    return createScript(name);
+  });
   ipcMain.handle(
     "scripts:rename",
-    (_e, { id, name }: { id: string; name: string }) => renameScript(id, name),
+    (e, { id, name }: { id: string; name: string }) => {
+      assertTrustedSender(e);
+      return renameScript(id, name);
+    },
   );
   ipcMain.handle("scripts:content", (_e, id: string) => readScriptContent(id));
   ipcMain.handle(
     "scripts:save",
-    (_e, { id, content }: { id: string; content: string }) =>
-      saveScriptContent(id, content),
+    (e, { id, content }: { id: string; content: string }) => {
+      assertTrustedSender(e);
+      return saveScriptContent(id, content);
+    },
   );
-  ipcMain.handle("scripts:delete", (_e, id: string) => {
+  ipcMain.handle("scripts:delete", (e, id: string) => {
+    assertTrustedSender(e);
     const st = loadProfilesState();
     let changed = false;
     for (const p of st.items) {
@@ -999,7 +1075,8 @@ function registerIpc() {
     return deleteScript(id);
   });
   ipcMain.handle("scripts:default", () => DEFAULT_SCRIPT);
-  ipcMain.handle("profiles:import-clipboard", async () => {
+  ipcMain.handle("profiles:import-clipboard", async (e) => {
+    assertTrustedSender(e);
     const text = clipboard.readText().trim();
     if (!text) throw new Error("Clipboard is empty");
     if (/^https?:\/\//i.test(text)) {
@@ -1022,14 +1099,25 @@ function registerIpc() {
   });
 
   ipcMain.handle("geo:list", () => listGeoFiles());
-  ipcMain.handle("geo:download", (_e, name: string) => downloadGeoFile(name));
-  ipcMain.handle("geo:download-all", () => downloadAllGeo());
+  ipcMain.handle("geo:download", (e, name: string) => {
+    assertTrustedSender(e);
+    return downloadGeoFile(name);
+  });
+  ipcMain.handle("geo:download-all", (e) => {
+    assertTrustedSender(e);
+    return downloadAllGeo();
+  });
 
-  ipcMain.handle("webdav:test", () => webdavTest(loadSettings().webdav));
-  ipcMain.handle("webdav:upload", () =>
-    webdavUploadBackup(loadSettings().webdav),
-  );
-  ipcMain.handle("webdav:download", async () => {
+  ipcMain.handle("webdav:test", (e) => {
+    assertTrustedSender(e);
+    return webdavTest(loadSettings().webdav);
+  });
+  ipcMain.handle("webdav:upload", (e) => {
+    assertTrustedSender(e);
+    return webdavUploadBackup(loadSettings().webdav);
+  });
+  ipcMain.handle("webdav:download", async (e) => {
+    assertTrustedSender(e);
     await webdavDownloadBackup(loadSettings().webdav);
     if (supervisor.getState().status === "running") {
       await supervisor.restart();
@@ -1038,7 +1126,8 @@ function registerIpc() {
     return true;
   });
 
-  ipcMain.handle("system:proxy", async (_e, enabled: boolean) => {
+  ipcMain.handle("system:proxy", async (e, enabled: boolean) => {
+    assertTrustedSender(e);
     // Optimistic: push settings first so Switch flips immediately (FlClash)
     const next = updateSettings({ systemProxy: enabled });
     mainWindow?.webContents.send("settings:changed", next);
@@ -1047,8 +1136,14 @@ function registerIpc() {
     syncSystemProxyBackground(next, running);
     return next;
   });
-  ipcMain.handle("system:authorize-tun", () => supervisor.authorizeTunBinary());
-  ipcMain.handle("system:enable-loopback", () => openEnableLoopback());
+  ipcMain.handle("system:authorize-tun", (e) => {
+    assertTrustedSender(e);
+    return supervisor.authorizeTunBinary();
+  });
+  ipcMain.handle("system:enable-loopback", (e) => {
+    assertTrustedSender(e);
+    return openEnableLoopback();
+  });
   ipcMain.handle("system:copy-proxy-env", () => {
     const s = loadSettings();
     const host = "127.0.0.1";
@@ -1112,7 +1207,8 @@ function registerIpc() {
 
   ipcMain.handle(
     "system:dns",
-    async (_e, enabled: boolean, servers?: string[]) => {
+    async (e, enabled: boolean, servers?: string[]) => {
+      assertTrustedSender(e);
       if (enabled) {
         const list =
           servers?.length ? servers : loadSettings().systemDns.servers;
@@ -1137,9 +1233,10 @@ function registerIpc() {
   ipcMain.handle(
     "app:save-text",
     async (
-      _e,
+      e,
       { content, defaultPath }: { content: string; defaultPath?: string },
     ) => {
+      assertTrustedSender(e);
       const result = await dialog.showSaveDialog(mainWindow!, {
         defaultPath: defaultPath || "clashnode-export.txt",
         filters: [
@@ -1222,7 +1319,8 @@ function registerIpc() {
     return true;
   });
 
-  ipcMain.handle("backup:create", async () => {
+  ipcMain.handle("backup:create", async (e) => {
+    assertTrustedSender(e);
     const res = await dialog.showSaveDialog({
       defaultPath: `clashnode-backup-${new Date().toISOString().slice(0, 10)}.zip`,
       filters: [{ name: "Zip", extensions: ["zip"] }],
@@ -1232,7 +1330,8 @@ function registerIpc() {
     await zipDirectory(home, res.filePath);
     return res.filePath;
   });
-  ipcMain.handle("backup:restore", async () => {
+  ipcMain.handle("backup:restore", async (e) => {
+    assertTrustedSender(e);
     const res = await dialog.showOpenDialog({
       properties: ["openFile"],
       filters: [{ name: "Zip", extensions: ["zip"] }],
@@ -1290,7 +1389,16 @@ app.whenReady().then(async () => {
   );
   if (bootLink) void handleDeepLink(bootLink);
 
-  supervisor.on("state", () => broadcastState());
+  supervisor.on("state", (s: { status?: string }) => {
+    broadcastState();
+    // Internal restarts (e.g. reloadConfig fallback) swap the mihomo process,
+    // which kills existing WS connections. Reconnect when we become running.
+    if (s?.status === "running" && (!trafficWs || !connectionsWs)) {
+      startTrafficPoll();
+    } else if (s?.status === "stopped" || s?.status === "error") {
+      stopTrafficPoll();
+    }
+  });
   supervisor.on("log", (line: { type?: string; payload?: string; time?: string }) => {
     const stamped = {
       type: line?.type || "info",

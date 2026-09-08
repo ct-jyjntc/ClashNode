@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   Archive,
@@ -165,17 +165,22 @@ export function SettingsPage() {
   );
   const [ssidText, setSsidText] = useState("");
   const [settingsSection, setSettingsSection] = useState("general");
+  const dirtyRef = useRef(false);
   const { t, locale, setLocale } = useI18n();
   const { theme, setTheme } = useTheme();
 
   useEffect(() => {
     if (!settings) return;
-    setDraft(settings);
-    setBypassText(formatList(settings.bypassDomains));
-    setDefaultNsText(formatList(settings.dns?.defaultNameserver));
-    setNameserverText(formatList(settings.dns?.nameserver));
-    setFallbackText(formatList(settings.dns?.fallback));
-    setSsidText(formatList(settings.onDemand?.ssids));
+    // External settings push (main process / dashboard toggles) must not
+    // clobber unsaved edits — only sync when the form is clean.
+    if (!dirtyRef.current) {
+      setDraft(settings);
+      setBypassText(formatList(settings.bypassDomains));
+      setDefaultNsText(formatList(settings.dns?.defaultNameserver));
+      setNameserverText(formatList(settings.dns?.nameserver));
+      setFallbackText(formatList(settings.dns?.fallback));
+      setSsidText(formatList(settings.onDemand?.ssids));
+    }
     applyUiChrome({
       accentColor: settings.accentColor,
       textScale: settings.textScale,
@@ -225,6 +230,7 @@ export function SettingsPage() {
   if (!draft) return null;
 
   function patch<K extends keyof AppSettings>(key: K, value: AppSettings[K]) {
+    dirtyRef.current = true;
     setDraft((d) => (d ? { ...d, [key]: value } : d));
   }
 
@@ -232,6 +238,7 @@ export function SettingsPage() {
     key: K,
     value: AppSettings["dns"][K],
   ) {
+    dirtyRef.current = true;
     setDraft((d) =>
       d
         ? {
@@ -243,6 +250,7 @@ export function SettingsPage() {
   }
 
   function patchHotkey(key: keyof AppSettings["hotkeys"], value: string) {
+    dirtyRef.current = true;
     setDraft((d) =>
       d
         ? {
@@ -257,6 +265,7 @@ export function SettingsPage() {
     key: K,
     value: NonNullable<AppSettings["ports"]>[K],
   ) {
+    dirtyRef.current = true;
     setDraft((d) =>
       d
         ? {
@@ -271,6 +280,7 @@ export function SettingsPage() {
     key: K,
     value: NonNullable<AppSettings["onDemand"]>[K],
   ) {
+    dirtyRef.current = true;
     setDraft((d) =>
       d
         ? {
@@ -282,6 +292,7 @@ export function SettingsPage() {
   }
 
   function toggleWidget(id: DashboardWidgetId) {
+    dirtyRef.current = true;
     setDraft((d) => {
       if (!d) return d;
       const cur = d.dashboard?.widgets ?? [];
@@ -293,6 +304,7 @@ export function SettingsPage() {
   }
 
   function applyThemePreset(preset: ThemePreset) {
+    dirtyRef.current = true;
     const meta = THEME_PRESETS[preset];
     setDraft((d) =>
       d
@@ -360,6 +372,7 @@ export function SettingsPage() {
         ),
       };
       const next = await getApi().updateSettings(payload);
+      dirtyRef.current = false;
       setSettings(next);
       applyUiChrome({
         accentColor: next.accentColor,
@@ -552,6 +565,7 @@ export function SettingsPage() {
     key: K,
     value: NonNullable<AppSettings["webdav"]>[K],
   ) {
+    dirtyRef.current = true;
     setDraft((d) =>
       d
         ? {
@@ -591,6 +605,27 @@ export function SettingsPage() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
+  }
+
+  function editBypass(v: string) {
+    dirtyRef.current = true;
+    setBypassText(v);
+  }
+  function editDefaultNs(v: string) {
+    dirtyRef.current = true;
+    setDefaultNsText(v);
+  }
+  function editNameserver(v: string) {
+    dirtyRef.current = true;
+    setNameserverText(v);
+  }
+  function editFallback(v: string) {
+    dirtyRef.current = true;
+    setFallbackText(v);
+  }
+  function editSsid(v: string) {
+    dirtyRef.current = true;
+    setSsidText(v);
   }
 
   const endpoint = `http://${draft.externalController}`;
@@ -897,7 +932,7 @@ export function SettingsPage() {
             label={t.settings.onDemandSsids}
             hint={t.settings.onDemandSsidsHint}
             value={ssidText}
-            onChange={setSsidText}
+            onChange={editSsid}
             rows={4}
           />
         </Card>
@@ -911,7 +946,7 @@ export function SettingsPage() {
               variant="ghost"
               size="sm"
               className="text-muted-foreground"
-              onClick={() => setBypassText(DEFAULT_BYPASS.join("\n"))}
+              onClick={() => editBypass(DEFAULT_BYPASS.join("\n"))}
             >
               <RotateCcw className="size-3.5" strokeWidth={1.8} />
               {t.settings.bypassReset}
@@ -922,7 +957,7 @@ export function SettingsPage() {
             label={t.settings.bypass}
             hint={t.settings.bypassHint}
             value={bypassText}
-            onChange={setBypassText}
+            onChange={editBypass}
             rows={6}
           />
         </Card>
@@ -1039,7 +1074,7 @@ export function SettingsPage() {
             label={t.settings.dnsDefaultNs}
             hint={t.settings.dnsListHint}
             value={defaultNsText}
-            onChange={setDefaultNsText}
+            onChange={editDefaultNs}
             rows={4}
           />
           <ListArea
@@ -1047,7 +1082,7 @@ export function SettingsPage() {
             label={t.settings.dnsNameserver}
             hint={t.settings.dnsListHint}
             value={nameserverText}
-            onChange={setNameserverText}
+            onChange={editNameserver}
             rows={4}
           />
           <ListArea
@@ -1055,7 +1090,7 @@ export function SettingsPage() {
             label={t.settings.dnsFallback}
             hint={t.settings.dnsListHint}
             value={fallbackText}
-            onChange={setFallbackText}
+            onChange={editFallback}
             rows={4}
           />
         </div>

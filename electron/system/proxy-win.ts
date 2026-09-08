@@ -217,8 +217,8 @@ async function runProxyScript(enable: boolean, port: number, bypass: string[]) {
       "-NonInteractive",
       "-ExecutionPolicy",
       "Bypass",
-      "-Command",
-      script,
+      "-EncodedCommand",
+      Buffer.from(script, "utf16le").toString("base64"),
     ],
     { windowsHide: true, timeout: 30_000, maxBuffer: 2 * 1024 * 1024 },
   );

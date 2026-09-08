@@ -159,7 +159,21 @@ export function ProxiesPage() {
   async function testAll() {
     if (!group?.all?.length) return;
     setTesting(true);
-    const next: Record<string, number> = { ...delays };
+    const pending: Record<string, number> = {};
+    let flushTimer: number | null = null;
+    const flush = () => {
+      if (flushTimer != null) {
+        window.clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      setDelays((prev) => ({ ...prev, ...pending }));
+      for (const k of Object.keys(pending)) delete pending[k];
+    };
+    const scheduleFlush = () => {
+      if (flushTimer == null) {
+        flushTimer = window.setTimeout(flush, 100);
+      }
+    };
     const queue = [...group.all];
     const concurrency = 6;
     async function worker() {
@@ -167,20 +181,23 @@ export function ProxiesPage() {
         const name = queue.shift()!;
         try {
           const r = await getApi().testDelay(name);
-          next[name] = r.delay;
-          setDelays({ ...next });
+          pending[name] = r.delay;
         } catch {
-          next[name] = 0;
-          setDelays({ ...next });
+          pending[name] = 0;
         }
+        scheduleFlush();
       }
     }
-    await Promise.all(
-      Array.from({ length: Math.min(concurrency, group.all.length) }, () =>
-        worker(),
-      ),
-    );
-    setTesting(false);
+    try {
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, group.all.length) }, () =>
+          worker(),
+        ),
+      );
+    } finally {
+      flush();
+      setTesting(false);
+    }
   }
 
   if (!running) {

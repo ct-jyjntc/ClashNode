@@ -19,6 +19,22 @@ const EMPTY: ProfilesState = {
 };
 
 /**
+ * Serialize read-modify-write of profiles.json. Async operations (subscription
+ * download) otherwise interleave: two concurrent adds both read the same state
+ * and the later write clobbers the earlier item (lost update).
+ * Sync operations are atomic on Node's single thread and stay lock-free.
+ */
+let profilesQueue: Promise<unknown> = Promise.resolve();
+function enqueueProfiles<T>(fn: () => Promise<T>): Promise<T> {
+  const run = profilesQueue.then(fn, fn);
+  profilesQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/**
  * Many providers (incl. this one) return different YAML by User-Agent:
  * - clash.meta / FlClash → full proxies + groups
  * - generic / ClashX / CFW → rules-only shell with proxies: []
@@ -147,8 +163,9 @@ async function downloadSubscription(url: string) {
 }
 
 export async function addProfileFromUrl(url: string, name?: string) {
-  const { text, subscriptionInfo, label: remoteLabel } =
-    await downloadSubscription(url);
+  return enqueueProfiles(async () => {
+    const { text, subscriptionInfo, label: remoteLabel } =
+      await downloadSubscription(url);
 
   const id = randomUUID().replace(/-/g, "").slice(0, 16);
   writeProfileYaml(id, text);
@@ -169,9 +186,11 @@ export async function addProfileFromUrl(url: string, name?: string) {
   if (!state.currentId) state.currentId = id;
   saveProfilesState(state);
   return profile;
+  });
 }
 
 export async function addProfileFromFile(filePath: string, name?: string) {
+  return enqueueProfiles(async () => {
   const text = fs.readFileSync(filePath, "utf8");
   if (!text.trim()) throw new Error("Empty file");
   const id = randomUUID().replace(/-/g, "").slice(0, 16);
@@ -190,9 +209,11 @@ export async function addProfileFromFile(filePath: string, name?: string) {
   if (!state.currentId) state.currentId = id;
   saveProfilesState(state);
   return profile;
+  });
 }
 
 export async function updateProfile(id: string) {
+  return enqueueProfiles(async () => {
   const state = loadProfilesState();
   const idx = state.items.findIndex((p) => p.id === id);
   if (idx < 0) throw new Error("Profile not found");
@@ -211,6 +232,7 @@ export async function updateProfile(id: string) {
   state.items[idx] = profile;
   saveProfilesState(state);
   return profile;
+  });
 }
 
 export function deleteProfile(id: string) {

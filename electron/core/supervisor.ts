@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import type { AppSettings, CoreState, CoreStatus } from "../shared/types";
@@ -623,7 +624,20 @@ export class CoreSupervisor extends EventEmitter {
       }
 
       if (process.platform === "darwin") {
-        const script = `do shell script "chown root:admin ${shellEscape(binary)} && chmod +sx ${shellEscape(binary)}" with administrator privileges`;
+        // Write privileged commands to a 0600 temp script so the binary path
+        // never passes through AppleScript string interpolation (injection).
+        const scriptPath = path.join(
+          os.tmpdir(),
+          `clashnode-tun-auth-${process.pid}-${Date.now()}.sh`,
+        );
+        fs.writeFileSync(
+          scriptPath,
+          `#!/bin/bash\nchown root:admin ${shellEscape(binary)} && chmod +sx ${shellEscape(binary)}\n`,
+          { mode: 0o600 },
+        );
+        // AppleScript string literal: escape backslash and double quote only.
+        const asPath = scriptPath.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+        const script = `do shell script "/bin/bash \\"${asPath}\\"; rc=$?; /bin/rm -f \\"${asPath}\\"; exit $rc" with administrator privileges`;
         return await new Promise<{ ok: boolean; message: string }>((resolve) => {
           const child = spawn("osascript", ["-e", script]);
           let err = "";
@@ -631,6 +645,11 @@ export class CoreSupervisor extends EventEmitter {
             err += b.toString();
           });
           child.on("close", (code) => {
+            try {
+              fs.unlinkSync(scriptPath);
+            } catch {
+              /* ignore */
+            }
             if (code === 0) {
               resolve({ ok: true, message: "Privileges granted" });
             } else {

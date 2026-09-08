@@ -8,7 +8,6 @@ name = "helper"
 path = "src/main.rs"
 
 [features]
-default = ["windows-service"]
 windows-service = ["dep:windows-service"]
 
 [dependencies]

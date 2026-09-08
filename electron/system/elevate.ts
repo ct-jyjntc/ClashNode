@@ -12,6 +12,14 @@ import { getHomeDir } from "../store/paths";
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * Encode a PowerShell script for `powershell.exe -EncodedCommand`
+ * (base64 of UTF-16LE). Avoids quoting/injection issues of -Command.
+ */
+function encodePsCommand(script: string): string {
+  return Buffer.from(script, "utf16le").toString("base64");
+}
+
 export function tunFlagPath() {
   return path.join(getHomeDir(), "tun-elevated.flag");
 }
@@ -54,15 +62,12 @@ export async function runElevatedPowerShell(
   );
   fs.writeFileSync(tmp, scriptBody, "utf8");
   try {
-    const argList = [
-      "-NoProfile",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-File",
-      tmp,
-    ]
-      .map((a) => `'${a.replace(/'/g, "''")}'`)
-      .join(",");
+    // Single-quote the temp path for the PS literal inside the wrapper script
+    const tmpLit = `'${tmp.replace(/'/g, "''")}'`;
+    const wrapper =
+      `Start-Process -FilePath powershell.exe -Verb RunAs -Wait ` +
+      `-WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',${tmpLit}); ` +
+      `if (-not $?) { exit 1 }`;
 
     const { stdout, stderr } = await execFileAsync(
       "powershell.exe",
@@ -71,8 +76,8 @@ export async function runElevatedPowerShell(
         "-NonInteractive",
         "-ExecutionPolicy",
         "Bypass",
-        "-Command",
-        `Start-Process -FilePath powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList @(${argList}); if (-not $?) { exit 1 }`,
+        "-EncodedCommand",
+        encodePsCommand(wrapper),
       ],
       { windowsHide: true, timeout: 120_000, maxBuffer: 2 * 1024 * 1024 },
     );
@@ -106,8 +111,10 @@ export async function authorizeWindowsTun(
         "powershell.exe",
         [
           "-NoProfile",
-          "-Command",
-          `Unblock-File -LiteralPath '${mihomoPath.replace(/'/g, "''")}' -ErrorAction SilentlyContinue`,
+          "-EncodedCommand",
+          encodePsCommand(
+            `Unblock-File -LiteralPath '${mihomoPath.replace(/'/g, "''")}' -ErrorAction SilentlyContinue`,
+          ),
         ],
         { windowsHide: true },
       );

@@ -34,6 +34,7 @@ async function getWifiSsid(): Promise<string | null> {
 
 let timer: NodeJS.Timeout | null = null;
 let lastSsid: string | null | undefined;
+let ticking = false;
 
 export function startOnDemandMonitor(
   supervisor: CoreSupervisor,
@@ -52,6 +53,19 @@ export function stopOnDemandMonitor() {
 }
 
 async function tick(
+  supervisor: CoreSupervisor,
+  onLog?: (msg: string) => void,
+) {
+  if (ticking) return;
+  ticking = true;
+  try {
+    await tickInner(supervisor, onLog);
+  } finally {
+    ticking = false;
+  }
+}
+
+async function tickInner(
   supervisor: CoreSupervisor,
   onLog?: (msg: string) => void,
 ) {
