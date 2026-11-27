@@ -8,3 +8,6 @@ release
 .env
 .env.*
 services/helper/target
+build/ClashNode
+build/dmg
+tmp

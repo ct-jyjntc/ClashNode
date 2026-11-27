@@ -1,101 +1,121 @@
 # ClashNode
 
-Quiet macOS & Windows proxy client powered by **mihomo** (Clash Meta), with a monochrome Quiet Console UI.
+一个安静、清晰的 mihomo 桌面客户端，使用 **Go + Wails v3 + 系统 WebView** 构建。界面不依赖 Electron、Chromium 或 Node.js 运行时，安装包只携带当前平台所需的一份 mihomo 内核。
 
-## Features
+当前版本：`0.2.0`
 
-- Start / stop / restart mihomo core
-- Profiles: subscription URL, local YAML, clipboard, QR image, camera QR
-- Visual overwrite: prepend rules, custom proxy-groups, JS `main(config)` scripts
-- Proxy groups, node selection, delay test, providers
-- Dashboard with customizable widgets + live traffic chart
-- Connections, requests, rules, logs, geo resources
-- System proxy: macOS (networksetup) · Windows (WinINet+RAS)
-- Optional TUN: macOS setuid elevation; Windows Helper Service + Wintun (see `docs/CROSS-PLATFORM.md`)
-- Ports (mixed / HTTP / SOCKS / redir / tproxy), DNS, on-demand SSID
-- Global hotkeys (press-to-record), theme presets, WebDAV backup
-- Tray menu (groups/modes all desktop), in-app updater hooks (`electron-updater`)
-- Deep links `clash://` / `clashnode://` (Win registry · macOS)
-- External controller: `127.0.0.1:9090` + local secret
+## 技术栈
 
-<img width="1223" height="926" alt="截屏2026-07-15 04 39 42" src="https://github.com/user-attachments/assets/9bc7054a-c4e0-4475-82bd-3ec3fc33859d" />
-<img width="2446" height="1852" alt="pixelated-image_1784061858973" src="https://github.com/user-attachments/assets/2684b71c-a40b-4ec6-97e3-2d1a4fc5179a" />
-<img width="2446" height="1852" alt="pixelated-image_1784061781708" src="https://github.com/user-attachments/assets/dadab5ed-decf-4214-9a5f-a150458bd19e" />
-<img width="1223" height="926" alt="截屏2026-07-15 04 40 09" src="https://github.com/user-attachments/assets/e298b01b-9f0f-4897-9558-cff26aa22590" />
-<img width="2446" height="1852" alt="pixelated-image_1784061831776" src="https://github.com/user-attachments/assets/8a701443-5668-4b77-bed1-907ae82233ed" />
-<img width="2446" height="1852" alt="pixelated-image_1784061883939" src="https://github.com/user-attachments/assets/816828af-6a91-43ed-b348-d308170205f4" />
-<img width="2446" height="1852" alt="pixelated-image_1784061920390" src="https://github.com/user-attachments/assets/da308d2b-40c5-4866-9926-973d6bfbcdf5" />
-<img width="1223" height="926" alt="截屏2026-07-15 04 40 29" src="https://github.com/user-attachments/assets/ad6514b1-e9ee-4874-8dbd-1eb95ab047a5" />
-<img width="1223" height="926" alt="截屏2026-07-15 04 40 31" src="https://github.com/user-attachments/assets/2908defe-eb29-4c16-b2b8-30340f8780ca" />
-<img width="2446" height="1852" alt="pixelated-image_1784061945321" src="https://github.com/user-attachments/assets/3de68d7a-c8fc-400f-9cc0-9235abea8c90" />
-<img width="1223" height="926" alt="截屏2026-07-15 04 40 35" src="https://github.com/user-attachments/assets/5158efd1-ff99-41f9-954b-ab92afecb01b" />
+- **桌面壳**：Go 1.26 + Wails v3
+- **渲染层**：macOS WKWebView / Windows WebView2
+- **前端**：原生 HTML、CSS、JavaScript，无打包器、无前端运行时依赖
+- **代理内核**：mihomo 1.19.28
+- **数据交换**：Wails 内置静态服务器上的轻量 JSON API
 
-## Requirements
+## 功能
 
-- Node.js 20+
-- mihomo under `resources/bin/` (multi-arch names supported)
+- 启动、停止、重启和热重载 mihomo
+- 远程订阅、本地 YAML、订阅自动更新与流量信息解析
+- Base64 订阅及常见分享链接（SS、SSR、VMess、VLESS、Trojan、Hysteria、TUIC）转换
+- 配置合并：端口、DNS、TUN、规则、自定义节点和策略组
+- 策略组展开、节点选择、全量 / 分组 / 单节点延迟测试、排序、筛选与当前节点定位
+- 订阅拖拽排序、剪贴板导入、YAML 编辑、扩展规则 / 节点 / 策略组、复制、批量更新与自动更新
+- 实时上下行流量、连接详情、关闭记录、排序，以及规则和节点提供者管理
+- 实时 mihomo 日志、暂停、搜索和级别筛选
+- Geo 关键数据自动补齐、资源下载、DNS / Fake-IP 缓存清理
+- macOS 系统代理、TUN 管理员授权、登录时启动、全局快捷键、本地 ZIP 备份与恢复
+- 菜单栏常驻、实时速率、模式 / 策略组 / TUN / 系统代理快捷菜单
+- 运行时配置查看、GitHub 正式版更新检查、深浅色系统外观、中文界面、窄屏与侧栏收起布局
 
-```bash
-npm run fetch-mihomo          # download MetaCubeX release binaries
-# produces mihomo-darwin-*, mihomo-windows-*.exe, …
+## 构建
 
-# Windows extras (TUN):
-npm run fetch-wintun          # wintun.dll
-npm run build:helper          # ClashNodeHelperService.exe (Rust)
-# or: npm run prepare:win
-```
+环境要求：
 
-## Develop
+- Go 1.26+
+- macOS 12+ 与 Xcode Command Line Tools（构建 macOS 版）
+- Windows 10/11 与 WebView2（运行 Windows 版）
 
 ```bash
-cd ClashNode
-npm install
-npm run fetch-mihomo          # first time / update kernel
-npm run dev
+make test       # Go 单元测试
+make app        # 构建 dist/ClashNode.app
+make dmg        # 构建 DMG
+make dev        # 直接运行
+make windows    # 交叉编译 Windows x64 GUI 程序
+make windows WINDOWS_ARCH=arm64
 ```
 
-## Build / package
+`Makefile` 会通过构建标签只嵌入当前目标架构的一份 mihomo：
 
-```bash
-npm run icons:platform        # icon.ico for Windows
-npm run build
-npm run dist:mac              # dmg (arm64 + x64)
-npm run dist:win              # prepare:win + nsis + zip (x64 + arm64)
-```
+- macOS arm64：`mihomo-darwin-arm64`
+- macOS x64：`mihomo-darwin-amd64`
+- Windows x64 / arm64：对应的 `mihomo-windows-*.exe`
 
-Cross-platform notes: `docs/CROSS-PLATFORM.md`.  
-Set GitHub `publish` in `package.json` for auto-update releases.
+不再把 macOS、Windows 和多个架构的内核同时塞进每个安装包。
 
-## Data directory
+当前 Apple Silicon 构建实测：
 
-| OS | Path |
-|----|------|
+| 产物 | 旧 Electron 版本 | Go / Wails 版本 |
+|---|---:|---:|
+| `.app` | 约 532 MB | 约 52 MB |
+| `.dmg` | 约 195 MB | 约 20 MB |
+
+安装包变小的主要原因是改用 macOS 自带 WKWebView，不再携带 Chromium 和
+Node.js；同时每个构建只嵌入一份 mihomo，而不是把多平台、多架构内核一起
+打包。当前 DMG 使用 ad-hoc 签名，未做 Apple 公证；如果从网络下载，首次
+打开仍需 Gatekeeper 放行或使用本地构建。
+
+## 数据目录
+
+与旧版保持兼容：
+
+| 平台 | 路径 |
+|---|---|
 | macOS | `~/Library/Application Support/clashnode/` |
 | Windows | `%APPDATA%/clashnode/` |
 
-```
-config.yaml
+主要文件：
+
+```text
+settings.json
 profiles.json
 profiles/*.yaml
-scripts/*.js
-settings.json
+config.yaml
 secret.txt
+bin/mihomo
 ```
 
-## Defaults
+首次启动会把内置 mihomo 原子释放到 `bin/`。订阅和配置以 `0600` 权限写入。
+如果缺少关键的 Geo 数据，启动内核前会先尝试补齐，失败时记录日志并继续。
 
-| Key | Value |
-|-----|--------|
-| mixed-port | 7890 |
-| external-controller | 127.0.0.1:9090 |
-| mode | rule |
-| system proxy | on |
-| TUN | off |
+## 架构
 
-## Reference
+```text
+main.go
+  └─ internal/gui        Wails 窗口、托盘、JSON API、静态资源
+       ├─ internal/store 设置、订阅、Geo 资源
+       ├─ internal/mihomo 配置合并、内核生命周期、控制器客户端
+       └─ internal/system 系统代理与 TUN 授权
 
-UI: Quiet Console. Feature flow inspired by [FlClash](https://github.com/chen08209/FlClash). Kernel: [mihomo](https://github.com/MetaCubeX/mihomo).
+internal/gui/assets     原生前端（HTML / CSS / JS）
+resources/bin           构建时嵌入的内核资源
+packaging/darwin        macOS Info.plist
+```
 
-## License
+详细说明见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
 
-Personal / local use. mihomo is subject to its own license.
+## 当前迁移边界
+
+Go/Wails 版本已经覆盖日常使用主链路，但以下旧 Electron 功能尚未迁移或只完成了基础实现：
+
+- Windows TUN 服务（旧 Rust Helper 服务尚未接入新架构）
+- Windows 系统代理目前为基础注册表 / WinHTTP 实现，尚未覆盖 RAS 拨号连接
+- WebDAV 备份、脚本覆盖
+- 旧版 Electron/React 实现已归档到 `legacy-electron/`，不参与当前构建
+
+Windows 目前只产出可直接运行的 `exe`，没有安装器、服务安装和实机验收。
+
+这些能力不会在界面里假装可用；后续实现时应继续遵守同样的数据兼容和真实路径验证要求。
+
+## 内核与许可
+
+mihomo 由其项目自身许可约束。ClashNode 只负责配置管理、进程生命周期和桌面交互。

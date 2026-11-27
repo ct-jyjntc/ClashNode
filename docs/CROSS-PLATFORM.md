@@ -1,66 +1,33 @@
-# macOS & Windows support
+# 平台支持
 
-Linux is **not** a supported target.
+## macOS
 
-## Status
+已实现：
 
-| Feature | macOS | Windows |
-|---------|-------|---------|
-| System proxy | networksetup | WinINet + RAS + WinHTTP best-effort |
-| TUN elevate | osascript setuid on mihomo | **ClashNodeHelperService** (Windows Service) + Wintun |
-| Kernel binaries | `mihomo-darwin-*` | `mihomo-windows-*.exe` + `wintun.dll` |
-| Tray | painted speed + circle | status_1/2/3 icons |
-| Auto-start | Login item | Login item |
-| Deep links | `setAsDefaultProtocolClient` | HKCU Classes |
-| UWP loopback | — | EnableLoopback.exe (Settings → Auth) |
-| Backup zip | system zip / unzip | PowerShell .NET ZipFile (no external zip) |
-| Package | dmg | NSIS + zip (kills leftover processes; uninstall deletes helper service) |
+- Go/Wails 桌面窗口与菜单栏
+- 系统代理（`networksetup`）
+- TUN 管理员授权（对运行时 mihomo 设置 setuid）
+- 订阅、节点、连接、规则、日志和 Geo 资源
+- ad-hoc 签名 `.app` 与 DMG
 
-## Windows TUN architecture (FlClash-aligned)
+已在 Apple Silicon 实机验证真实订阅导入、内核启动、策略组/节点选择、
+HTTP 代理链路、活动连接、日志和订阅更新。系统代理和 TUN 需要修改本机
+网络权限，本次没有开启，因此实际系统级接管仍未验证。
 
-```
-ClashNode.exe (user)
-    │ authorize-tun / enable TUN
-    ▼
-ClashNodeHelperService (Windows Service, elevated)
-    HTTP 127.0.0.1:47891  /ping /start /stop /logs
-    │ start { path: mihomo.exe, args: [-d home, -f config] }
-    ▼
-mihomo.exe (+ wintun.dll beside it)  → TUN / route table
-```
+## Windows
 
-- Service name: `ClashNodeHelperService`
-- Control port: `47891` (FlClash uses `47890`)
-- Release helper is built with `TOKEN=<sha256 of mihomo>` and refuses other binaries
-- Dev helper: `npm run build:helper:dev` (empty TOKEN, hash check skipped)
+已实现：
 
-## Prepare (Windows)
+- Go/Wails 源码路径和 WebView2 兼容
+- 基础 WinINet 注册表系统代理与 WinHTTP 设置
+- 当前架构的 mihomo 内核嵌入
+- `make windows` 可交叉编译 x64 `exe`，`WINDOWS_ARCH=arm64` 可构建 arm64
 
-```bash
-npm run fetch-mihomo          # mihomo-windows-*.exe
-npm run fetch-wintun          # wintun.dll + arch-tagged copies
-npm run build:helper          # ClashNodeHelperService.exe  (needs Rust)
-# or all-in-one:
-npm run prepare:win
+尚未完成：
 
-npm run icons:platform
-npm run dist:win
-```
+- Windows TUN Helper Service
+- Wintun 安装与管理员服务生命周期
+- RAS 拨号连接的系统代理覆盖
+- Windows 安装器、签名与实机验收
 
-### Helper rebuild when mihomo updates
-
-```bash
-# TOKEN is auto-derived from resources/bin/mihomo-windows-*.exe
-npm run build:helper
-```
-
-If `/start` fails with a SHA256 mismatch message, rebuild the helper so TOKEN matches the current mihomo binary, then re-run **Authorize TUN** in the app.
-
-## Data directory
-
-| OS | Path |
-|----|------|
-| macOS | `~/Library/Application Support/clashnode/` |
-| Windows | `%APPDATA%/clashnode/` |
-
-Runtime copies of `mihomo.exe`, `wintun.dll`, and `ClashNodeHelperService.exe` live under `…/bin/`.
+在 Windows TUN、服务安装和签名流程完成前，不应把 Windows 包标记为与 macOS 同等可用。

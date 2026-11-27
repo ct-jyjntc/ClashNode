@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>ClashNode</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="sidebar-title" style="--wails-draggable:drag">
+        <button class="sidebar-toggle" data-action="toggle-sidebar" type="button" title="收起侧边栏" aria-label="切换侧边栏" aria-pressed="true" style="--wails-draggable:no-drag">
+          <span data-icon="sidebar"></span>
+        </button>
+        <div class="brand">
+          <span class="brand-name">ClashNode</span>
+        </div>
+      </div>
+
+      <nav class="nav" id="nav" aria-label="主导航"></nav>
+
+      <div class="sidebar-foot">
+        <button class="nav-item" data-view="settings" type="button">
+          <span class="nav-icon" data-icon="settings"></span>
+          <span class="nav-label">设置</span>
+        </button>
+        <div class="side-sub" id="settingsSub" hidden></div>
+      </div>
+    </aside>
+
+    <section class="workspace">
+      <header class="topbar" style="--wails-draggable:drag">
+        <button class="chrome-button sidebar-toggle" id="sidebarToggle" data-action="toggle-sidebar" type="button" title="收起侧边栏" aria-label="切换侧边栏" aria-pressed="true" style="--wails-draggable:no-drag">
+          <span data-icon="sidebar"></span>
+        </button>
+        <div class="crumb">
+          <span id="pageGroup">网络</span>
+          <i>/</i>
+          <b id="pageTitle">概览</b>
+        </div>
+        <div class="topbar-actions">
+          <span class="top-status" id="topStatus">
+            <span class="status-dot" id="topDot"></span>
+            <span id="topStatusText">未运行</span>
+          </span>
+          <button class="primary-button core-button" data-action="toggle-core" type="button" id="coreButton">
+            <span data-icon="play"></span>
+            <span id="coreButtonText">启动内核</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="content" id="view" tabindex="-1"></main>
+    </section>
+  </div>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+  <div class="modal-layer" id="modalLayer" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
